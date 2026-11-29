@@ -391,8 +391,7 @@ void CGUIWindowFullScreen::Render()
   CServiceBroker::GetWinSystem()->GetGfxContext().SetRenderingResolution(CServiceBroker::GetWinSystem()->GetGfxContext().GetVideoResolution(), false);
   auto& components = CServiceBroker::GetAppComponents();
   const auto appPlayer = components.GetComponent<CApplicationPlayer>();
-  if (!GetProperty("externalvideo.override").asBoolean())
-    appPlayer->Render(true, 255);
+  appPlayer->Render(true, 255);
   CServiceBroker::GetWinSystem()->GetGfxContext().SetRenderingResolution(m_coordsRes, m_needsScaling);
   CGUIWindow::Render();
 }
@@ -403,8 +402,7 @@ void CGUIWindowFullScreen::RenderEx()
   CServiceBroker::GetWinSystem()->GetGfxContext().SetRenderingResolution(CServiceBroker::GetWinSystem()->GetGfxContext().GetVideoResolution(), false);
   auto& components = CServiceBroker::GetAppComponents();
   const auto appPlayer = components.GetComponent<CApplicationPlayer>();
-  if (!GetProperty("externalvideo.override").asBoolean())
-    appPlayer->Render(false, 255, false);
+  appPlayer->Render(false, 255, false);
   CServiceBroker::GetWinSystem()->GetGfxContext().SetRenderingResolution(m_coordsRes, m_needsScaling);
 }
 
