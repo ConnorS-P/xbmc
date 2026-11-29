@@ -26,6 +26,7 @@
 #include "settings/Settings.h"
 #include "settings/SettingsComponent.h"
 #include "utils/StringUtils.h"
+#include "utils/Variant.h"
 #include "video/ViewModeSettings.h"
 #include "video/dialogs/GUIDialogFullScreenInfo.h"
 #include "video/dialogs/GUIDialogSubtitleSettings.h"
@@ -178,6 +179,14 @@ bool CGUIWindowFullScreen::OnAction(const CAction &action)
 
 void CGUIWindowFullScreen::ClearBackground()
 {
+  if (GetProperty("externalvideo.override").asBoolean())
+  {
+    const auto alpha = std::min<uint64_t>(
+        GetProperty("externalvideo.backgroundalpha").asUnsignedInteger(0), 255);
+    CServiceBroker::GetWinSystem()->GetGfxContext().Clear(static_cast<uint32_t>(alpha) << 24);
+    return;
+  }
+
   const auto& components = CServiceBroker::GetAppComponents();
   const auto appPlayer = components.GetComponent<CApplicationPlayer>();
   if (appPlayer->IsRenderingVideoLayer())
@@ -233,6 +242,8 @@ bool CGUIWindowFullScreen::OnMessage(CGUIMessage& message)
       CServiceBroker::GetSettingsComponent()->GetSettings()->Save();
 
       CServiceBroker::GetWinSystem()->GetGfxContext().SetFullScreenVideo(false);
+      SetProperty("externalvideo.override", false);
+      SetProperty("externalvideo.backgroundalpha", CVariant());
 
       return true;
     }
@@ -380,7 +391,8 @@ void CGUIWindowFullScreen::Render()
   CServiceBroker::GetWinSystem()->GetGfxContext().SetRenderingResolution(CServiceBroker::GetWinSystem()->GetGfxContext().GetVideoResolution(), false);
   auto& components = CServiceBroker::GetAppComponents();
   const auto appPlayer = components.GetComponent<CApplicationPlayer>();
-  appPlayer->Render(true, 255);
+  if (!GetProperty("externalvideo.override").asBoolean())
+    appPlayer->Render(true, 255);
   CServiceBroker::GetWinSystem()->GetGfxContext().SetRenderingResolution(m_coordsRes, m_needsScaling);
   CGUIWindow::Render();
 }
@@ -391,7 +403,8 @@ void CGUIWindowFullScreen::RenderEx()
   CServiceBroker::GetWinSystem()->GetGfxContext().SetRenderingResolution(CServiceBroker::GetWinSystem()->GetGfxContext().GetVideoResolution(), false);
   auto& components = CServiceBroker::GetAppComponents();
   const auto appPlayer = components.GetComponent<CApplicationPlayer>();
-  appPlayer->Render(false, 255, false);
+  if (!GetProperty("externalvideo.override").asBoolean())
+    appPlayer->Render(false, 255, false);
   CServiceBroker::GetWinSystem()->GetGfxContext().SetRenderingResolution(m_coordsRes, m_needsScaling);
 }
 
