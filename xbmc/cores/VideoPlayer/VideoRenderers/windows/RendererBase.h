@@ -122,8 +122,14 @@ public:
   virtual bool NeedBuffer(int idx) { return false; }
 
   void AddVideoPicture(const VideoPicture &picture, int index);
-  void Render(int index, int index2, CD3DTexture& target, const CRect& sourceRect, 
-              const CRect& destRect, const CRect& viewRect, unsigned flags);
+  void Render(int index,
+              int index2,
+              CD3DTexture& target,
+              const CRect& sourceRect,
+              const CRect& destRect,
+              const CRect& viewRect,
+              unsigned flags,
+              bool renderVideo = true);
   void Render(CD3DTexture& target, const CRect& sourceRect, const CRect& destRect, 
               const CRect& viewRect, unsigned flags = 0);
 
