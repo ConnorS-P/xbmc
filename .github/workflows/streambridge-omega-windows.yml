@@ -1,0 +1,62 @@
+name: Kodi Omega Windows x64 test build
+
+on:
+  push:
+    branches:
+      - streambridge/omega-windows-build
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 180
+    env:
+      KODI_MIRROR: https://mirrors.kodi.tv
+    defaults:
+      run:
+        shell: cmd
+    steps:
+      - name: Check out test branch
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Download Kodi dependencies
+        working-directory: tools/buildsteps/windows/x64
+        run: |
+          call download-dependencies.bat
+          if errorlevel 1 exit /b 1
+
+      - name: Set up Kodi MSYS2 environment
+        working-directory: tools/buildsteps/windows/x64
+        run: |
+          call download-msys2.bat sh
+          if errorlevel 1 exit /b 1
+
+      - name: Build FFmpeg
+        working-directory: tools/buildsteps/windows/x64
+        run: |
+          call make-mingwlibs.bat sh noprompt
+          if errorlevel 1 exit /b 1
+
+      - name: Configure Windows x64 Release build
+        run: cmake -S . -B kodi-build -G "Visual Studio 17 2022" -A x64 -T host=x64
+
+      - name: Compile Kodi
+        run: cmake --build kodi-build --config Release --parallel 2
+
+      - name: Verify executable
+        run: |
+          if not exist kodi-build\Release\kodi.exe exit /b 1
+
+      - name: Upload Windows test build
+        uses: actions/upload-artifact@v4
+        with:
+          name: kodi-21.3-omega-external-video-windows-x64
+          path: kodi-build/Release/
+          if-no-files-found: error
+          retention-days: 14
