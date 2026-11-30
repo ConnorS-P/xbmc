@@ -1313,6 +1313,14 @@ void CWinSystemWin32::UpdateStates(bool fullScreen)
     m_windowStyle = WINDOWED_STYLE;
     m_windowExStyle = WINDOWED_EX_STYLE;
   }
+
+  wchar_t composition[2]{};
+  if (GetEnvironmentVariableW(L"KODI_EXTERNAL_VIDEO_ALPHA", composition, 2) == 1 &&
+      composition[0] == L'1')
+  {
+    m_windowExStyle |= WS_EX_NOREDIRECTIONBITMAP;
+    m_fullscreenState = WINDOW_FULLSCREEN_STATE_FULLSCREEN_WINDOW;
+  }
 }
 
 WINDOW_STATE CWinSystemWin32::GetState(bool fullScreen) const

@@ -33,6 +33,10 @@ extern "C"
 }
 #endif
 
+#ifdef TARGET_WINDOWS_DESKTOP
+#pragma comment(lib, "dcomp.lib")
+#endif
+
 #ifdef _DEBUG
 #include <dxgidebug.h>
 #pragma comment(lib, "dxgi.lib")
@@ -172,14 +176,23 @@ void DX::DeviceResources::GetDisplayMode(DXGI_MODE_DESC* mode) const
 {
   DXGI_OUTPUT_DESC outDesc;
   ComPtr<IDXGIOutput> pOutput;
-  DXGI_SWAP_CHAIN_DESC scDesc;
+  DXGI_SWAP_CHAIN_DESC scDesc{};
 
   if (!m_swapChain)
     return;
 
-  m_swapChain->GetDesc(&scDesc);
+  if (m_useComposition)
+  {
+    DXGI_SWAP_CHAIN_DESC1 desc{};
+    m_swapChain->GetDesc1(&desc);
+    scDesc.BufferDesc.Format = desc.Format;
+  }
+  else
+    m_swapChain->GetDesc(&scDesc);
 
   GetOutput(pOutput.GetAddressOf());
+  if (!pOutput)
+    return;
   pOutput->GetDesc(&outDesc);
 
   // desktop coords depend on DPI
@@ -239,7 +252,7 @@ void DX::DeviceResources::SetViewPort(D3D11_VIEWPORT& viewPort) const
 
 bool DX::DeviceResources::SetFullScreen(bool fullscreen, RESOLUTION_INFO& res)
 {
-  if (!m_bDeviceCreated || !m_swapChain)
+  if (!m_bDeviceCreated || !m_swapChain || m_useComposition)
     return false;
 
   critical_section::scoped_lock lock(m_criticalSection);
@@ -351,6 +364,8 @@ void DX::DeviceResources::CreateDeviceResources()
   CreateFactory();
 
   UINT creationFlags = D3D11_CREATE_DEVICE_VIDEO_SUPPORT;
+  if (m_useComposition)
+    creationFlags |= D3D11_CREATE_DEVICE_BGRA_SUPPORT;
 #if defined(_DEBUG)
   if (DX::SdkLayersAvailable())
   {
@@ -548,10 +563,42 @@ void DX::DeviceResources::CreateBackBuffer()
   m_deferrContext->RSSetViewports(1, &m_screenViewport);
 }
 
-HRESULT DX::DeviceResources::CreateSwapChain(DXGI_SWAP_CHAIN_DESC1& desc, DXGI_SWAP_CHAIN_FULLSCREEN_DESC& fsDesc, IDXGISwapChain1** ppSwapChain) const
+HRESULT DX::DeviceResources::CreateSwapChain(DXGI_SWAP_CHAIN_DESC1& desc, DXGI_SWAP_CHAIN_FULLSCREEN_DESC& fsDesc, IDXGISwapChain1** ppSwapChain)
 {
   HRESULT hr;
 #ifdef TARGET_WINDOWS_DESKTOP
+  if (m_useComposition)
+  {
+    ComPtr<IDXGISwapChain1> swapChain;
+    ComPtr<IDXGIDevice> dxgiDevice;
+    ComPtr<IDCompositionDevice> device;
+    ComPtr<IDCompositionTarget> target;
+    ComPtr<IDCompositionVisual> visual;
+
+    hr = m_d3dDevice.As(&dxgiDevice);
+    RETURN_ERR(hr);
+    hr = m_dxgiFactory->CreateSwapChainForComposition(m_d3dDevice.Get(), &desc, nullptr,
+                                                       &swapChain);
+    RETURN_ERR(hr);
+    hr = DCompositionCreateDevice(dxgiDevice.Get(), IID_PPV_ARGS(&device));
+    RETURN_ERR(hr);
+    hr = device->CreateTargetForHwnd(m_window, TRUE, &target);
+    RETURN_ERR(hr);
+    hr = device->CreateVisual(&visual);
+    RETURN_ERR(hr);
+    hr = visual->SetContent(swapChain.Get());
+    RETURN_ERR(hr);
+    hr = target->SetRoot(visual.Get());
+    RETURN_ERR(hr);
+    hr = device->Commit();
+    RETURN_ERR(hr);
+
+    m_compositionDevice = device;
+    m_compositionTarget = target;
+    *ppSwapChain = swapChain.Detach();
+    CLog::LogF(LOGINFO, "using experimental premultiplied alpha composition swap chain");
+    return S_OK;
+  }
   hr = m_dxgiFactory->CreateSwapChainForHwnd(
     m_d3dDevice.Get(),
     m_window,
@@ -578,10 +625,23 @@ void DX::DeviceResources::DestroySwapChain()
   if (!m_swapChain)
     return;
 
-  BOOL bFullcreen = 0;
-  m_swapChain->GetFullscreenState(&bFullcreen, nullptr);
-  if (!!bFullcreen)
-    m_swapChain->SetFullscreenState(false, nullptr); // mandatory before releasing swapchain
+  if (!m_useComposition)
+  {
+    BOOL bFullcreen = 0;
+    m_swapChain->GetFullscreenState(&bFullcreen, nullptr);
+    if (!!bFullcreen)
+      m_swapChain->SetFullscreenState(false, nullptr); // mandatory before releasing swapchain
+  }
+#ifdef TARGET_WINDOWS_DESKTOP
+  if (m_compositionTarget)
+  {
+    m_compositionTarget->SetRoot(nullptr);
+    m_compositionDevice->Commit();
+    m_compositionDevice->WaitForCommitCompletion();
+    m_compositionTarget.Reset();
+    m_compositionDevice.Reset();
+  }
+#endif
   m_swapChain = nullptr;
   m_deferrContext->Flush();
   m_d3dContext->Flush();
@@ -597,6 +657,8 @@ void DX::DeviceResources::ResizeBuffers()
 
   bool bHWStereoEnabled = RENDER_STEREO_MODE_HARDWAREBASED ==
                           CServiceBroker::GetWinSystem()->GetGfxContext().GetStereoMode();
+  if (m_useComposition)
+    bHWStereoEnabled = false;
   bool windowed = true;
   HRESULT hr = E_FAIL;
   DXGI_SWAP_CHAIN_DESC1 scDesc = {};
@@ -604,7 +666,8 @@ void DX::DeviceResources::ResizeBuffers()
   if (m_swapChain)
   {
     BOOL bFullcreen = 0;
-    m_swapChain->GetFullscreenState(&bFullcreen, nullptr);
+    if (!m_useComposition)
+      m_swapChain->GetFullscreenState(&bFullcreen, nullptr);
     if (!!bFullcreen)
       windowed = false;
 
@@ -681,13 +744,22 @@ void DX::DeviceResources::ResizeBuffers()
     swapChainDesc.SampleDesc.Count = 1;
     swapChainDesc.SampleDesc.Quality = 0;
 
+    if (m_useComposition)
+    {
+      swapChainDesc.BufferCount = 2;
+      swapChainDesc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
+      swapChainDesc.Scaling = DXGI_SCALING_STRETCH;
+      swapChainDesc.AlphaMode = DXGI_ALPHA_MODE_PREMULTIPLIED;
+      swapChainDesc.Flags = 0;
+    }
+
     DXGI_SWAP_CHAIN_FULLSCREEN_DESC scFSDesc = {}; // unused for uwp
     scFSDesc.ScanlineOrdering = DXGI_MODE_SCANLINE_ORDER_UNSPECIFIED;
     scFSDesc.Windowed = windowed;
 
     ComPtr<IDXGISwapChain1> swapChain;
-    if (m_d3dFeatureLevel >= D3D_FEATURE_LEVEL_10_0 && !bHWStereoEnabled &&
-        (isHdrEnabled || use10bit))
+    if (!m_useComposition && m_d3dFeatureLevel >= D3D_FEATURE_LEVEL_10_0 &&
+        !bHWStereoEnabled && (isHdrEnabled || use10bit))
     {
       swapChainDesc.Format = DXGI_FORMAT_R10G10B10A2_UNORM;
       hr = CreateSwapChain(swapChainDesc, scFSDesc, &swapChain);
@@ -980,7 +1052,10 @@ void DX::DeviceResources::HandleDeviceLost(bool removed)
 
 bool DX::DeviceResources::Begin()
 {
-  HRESULT hr = m_swapChain->Present(0, DXGI_PRESENT_TEST);
+  if (!m_swapChain)
+    return false;
+
+  HRESULT hr = m_useComposition ? S_OK : m_swapChain->Present(0, DXGI_PRESENT_TEST);
 
   // If the device was removed either by a disconnection or a driver upgrade, we
   // must recreate all device resources.
@@ -997,6 +1072,9 @@ bool DX::DeviceResources::Begin()
     }
   }
 
+  if (!m_swapChain || !m_backBufferTex.Get())
+    return false;
+
   m_deferrContext->OMSetRenderTargets(1, m_backBufferTex.GetAddressOfRTV(), m_d3dDepthStencilView.Get());
 
   return true;
@@ -1005,6 +1083,9 @@ bool DX::DeviceResources::Begin()
 // Present the contents of the swap chain to the screen.
 void DX::DeviceResources::Present()
 {
+  if (!m_swapChain)
+    return;
+
   FinishCommandList();
 
   // The first argument instructs DXGI to block until VSync, putting the application
@@ -1230,6 +1311,7 @@ VideoDriverInfo DX::DeviceResources::GetVideoDriverVersion() const
 void DX::DeviceResources::SetWindow(HWND window)
 {
   m_window = window;
+  m_useComposition = (GetWindowLongPtr(m_window, GWL_EXSTYLE) & WS_EX_NOREDIRECTIONBITMAP) != 0;
 
   CreateDeviceIndependentResources();
   CreateDeviceResources();
