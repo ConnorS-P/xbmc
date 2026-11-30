@@ -49,6 +49,9 @@ namespace DX
     void HandleDeviceLost(bool removed);
     bool Begin();
     void Present();
+#ifdef TARGET_WINDOWS_DESKTOP
+    std::string DrawExternalVideoProbe(const std::string& mode, const CRect& scissors);
+#endif
 
     // The size of the render target, in pixels.
     winrt::Windows::Foundation::Size GetOutputSize() const { return m_outputSize; }

@@ -21,6 +21,8 @@
 #include "utils/log.h"
 #include "windowing/GraphicContext.h"
 
+#include <chrono>
+
 #include "platform/win32/CharsetConverter.h"
 #include "platform/win32/WIN32Util.h"
 
@@ -1079,6 +1081,80 @@ bool DX::DeviceResources::Begin()
 
   return true;
 }
+
+#ifdef TARGET_WINDOWS_DESKTOP
+std::string DX::DeviceResources::DrawExternalVideoProbe(const std::string& mode,
+                                                       const CRect& scissors)
+{
+  if (!m_swapChain || !m_deferrContext || !m_backBufferTex.GetRenderTarget())
+    return "unavailable: no render target";
+
+  D3D11_FEATURE_DATA_D3D11_OPTIONS options{};
+  if (FAILED(m_d3dDevice->CheckFeatureSupport(D3D11_FEATURE_D3D11_OPTIONS, &options,
+                                              sizeof(options))) ||
+      !options.ClearView)
+    return "unavailable: ClearView not supported";
+
+  DXGI_SWAP_CHAIN_DESC1 desc{};
+  if (FAILED(m_swapChain->GetDesc1(&desc)))
+    return "unavailable: swap chain description";
+
+  const bool hdr = m_IsHDROutput && m_IsTransferPQ &&
+                   desc.Format == DXGI_FORMAT_R10G10B10A2_UNORM;
+  const bool pq = mode == "hdr" && hdr;
+  const LONG width = static_cast<LONG>(desc.Width);
+  const LONG height = static_cast<LONG>(desc.Height);
+  if (width <= 0 || height <= 0)
+    return "unavailable: empty render target";
+
+  // ClearView writes the target's encoded UNORM values directly. Clip each rectangle
+  // to the GUI dirty region so later render passes cannot erase previously drawn OSD.
+  auto draw = [&](LONG left, LONG top, LONG right, LONG bottom, const float* color)
+  {
+    const D3D11_RECT rect{std::max(left, static_cast<LONG>(scissors.x1)),
+                         std::max(top, static_cast<LONG>(scissors.y1)),
+                         std::min(right, static_cast<LONG>(scissors.x2)),
+                         std::min(bottom, static_cast<LONG>(scissors.y2))};
+    if (rect.left < rect.right && rect.top < rect.bottom)
+      m_deferrContext->ClearView(m_backBufferTex.GetRenderTarget(), color, &rect, 1);
+  };
+
+  constexpr float sdr[7][4] = {{1, 1, 1, 1}, {1, 1, 0, 1}, {0, 1, 1, 1},
+                               {0, 1, 0, 1}, {1, 0, 1, 1}, {1, 0, 0, 1},
+                               {0, 0, 1, 1}};
+  // Full-range ST 2084, nominal nits: 0, 10, 100, 203, 400, 600, 1000.
+  constexpr float levels[] = {0.0f, 0.2997f, 0.5081f, 0.5807f, 0.6526f, 0.6963f, 0.7518f};
+  for (LONG i = 0; i < 7; ++i)
+  {
+    const float gray = pq ? levels[i] : (hdr ? levels[i] : static_cast<float>(i) / 6.0f);
+    const float neutral[] = {gray, gray, gray, 1.0f};
+    draw(i * width / 7, 0, (i + 1) * width / 7, height,
+         mode == "sdr" && !hdr ? sdr[i] : neutral);
+  }
+
+  // An animated contrasting marker proves that the replacement is still being rendered.
+  const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+                           std::chrono::steady_clock::now().time_since_epoch())
+                           .count();
+  const LONG markerWidth = std::max(1L, width / 12);
+  const LONG x = static_cast<LONG>((elapsed % 4000) * (width - markerWidth) / 4000);
+  const float marker[] = {0, 0, 0, 1};
+  const float white = hdr ? 0.5081f : 1.0f;
+  const float border[] = {white, white, white, 1};
+  draw(x, height * 7 / 10, x + markerWidth, height * 8 / 10, marker);
+  draw(x, height * 8 / 10, x + markerWidth, height * 17 / 20, border);
+
+  BOOL exclusive = FALSE;
+  const HRESULT fs = m_swapChain->GetFullscreenState(&exclusive, nullptr);
+  const std::string presentation = m_useComposition ? "composition" :
+      (FAILED(fs) ? "unknown" : (exclusive ? "exclusive" : "non-exclusive"));
+  const std::string result = mode == "hdr" && !pq ? "hdr-unavailable" : "drawn";
+  return result + ";mode=" + mode + ";dxgi=" + presentation +
+         ";format=" + std::to_string(static_cast<int>(desc.Format)) +
+         ";width=" + std::to_string(width) + ";height=" + std::to_string(height) +
+         ";hdr=" + (m_IsHDROutput ? "1" : "0") + ";pq=" + (m_IsTransferPQ ? "1" : "0");
+}
+#endif
 
 // Present the contents of the swap chain to the screen.
 void DX::DeviceResources::Present()
