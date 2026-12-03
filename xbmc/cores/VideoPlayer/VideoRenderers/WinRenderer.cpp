@@ -12,9 +12,12 @@
 #include "RenderCaptureDX.h"
 #include "RenderFactory.h"
 #include "RenderFlags.h"
+#include "guilib/GUIComponent.h"
+#include "guilib/GUIWindowManager.h"
 #include "rendering/dx/RenderContext.h"
 #include "settings/Settings.h"
 #include "settings/SettingsComponent.h"
+#include "utils/Variant.h"
 #include "utils/log.h"
 #include "windowing/GraphicContext.h"
 #include "windowing/WinSystem.h"
@@ -208,13 +211,20 @@ void CWinRenderer::RenderUpdate(int index, int index2, bool clear, unsigned int 
   if (!m_bConfigured)
     return;
 
-  if (clear)
-    CServiceBroker::GetWinSystem()->GetGfxContext().Clear(DX::Windowing()->UseLimitedColor() ? 0x101010 : 0);
+  auto& gfxContext = CServiceBroker::GetWinSystem()->GetGfxContext();
+  const auto* window = gfxContext.IsFullScreenVideo()
+                           ? CServiceBroker::GetGUI()->GetWindowManager().GetWindow(
+                                 WINDOW_FULLSCREEN_VIDEO)
+                           : nullptr;
+  const bool overrideVideo = window && window->GetProperty("externalvideo.override").asBoolean();
+
+  if (clear && !overrideVideo)
+    gfxContext.Clear(DX::Windowing()->UseLimitedColor() ? 0x101010 : 0);
   DX::Windowing()->SetAlphaBlendEnable(alpha < 255);
 
   ManageRenderArea();
   m_renderer->Render(index, index2, DX::Windowing()->GetBackBuffer(), m_sourceRect, m_destRect,
-                     GetScreenRect(), flags);
+                     GetScreenRect(), flags, !overrideVideo);
   DX::Windowing()->SetAlphaBlendEnable(true);
 }
 

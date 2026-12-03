@@ -228,11 +228,13 @@ void CRendererBase::Render(int index,
                            const CRect& sourceRect,
                            const CRect& destRect,
                            const CRect& viewRect,
-                           unsigned flags)
+                           unsigned flags,
+                           bool renderVideo)
 {
   m_iBufferIndex = index;
   ManageTextures();
-  Render(target, sourceRect, destRect, viewRect, flags);
+  if (renderVideo)
+    Render(target, sourceRect, destRect, viewRect, flags);
 }
 
 void CRendererBase::Render(CD3DTexture& target, const CRect& sourceRect, const CRect& destRect, const CRect& viewRect, unsigned flags)

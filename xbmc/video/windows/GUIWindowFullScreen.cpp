@@ -26,10 +26,15 @@
 #include "settings/Settings.h"
 #include "settings/SettingsComponent.h"
 #include "utils/StringUtils.h"
+#include "utils/Variant.h"
 #include "video/ViewModeSettings.h"
 #include "video/dialogs/GUIDialogFullScreenInfo.h"
 #include "video/dialogs/GUIDialogSubtitleSettings.h"
 #include "windowing/WinSystem.h"
+
+#ifdef TARGET_WINDOWS_DESKTOP
+#include "rendering/dx/DeviceResources.h"
+#endif
 
 #include <algorithm>
 #include <stdio.h>
@@ -178,6 +183,25 @@ bool CGUIWindowFullScreen::OnAction(const CAction &action)
 
 void CGUIWindowFullScreen::ClearBackground()
 {
+  if (GetProperty("externalvideo.override").asBoolean())
+  {
+    const auto alpha = std::min<uint64_t>(
+        GetProperty("externalvideo.backgroundalpha").asUnsignedInteger(0), 255);
+    auto& gfxContext = CServiceBroker::GetWinSystem()->GetGfxContext();
+    gfxContext.Clear(static_cast<uint32_t>(alpha) << 24);
+#ifdef TARGET_WINDOWS_DESKTOP
+    const auto probe = GetProperty("externalvideo.probe").asString();
+    if (probe == "sdr" || probe == "hdr")
+    {
+      const auto status = DX::DeviceResources::Get()->DrawExternalVideoProbe(
+          probe, gfxContext.GetScissors());
+      if (GetProperty("externalvideo.probestatus").asString() != status)
+        SetProperty("externalvideo.probestatus", status);
+    }
+#endif
+    return;
+  }
+
   const auto& components = CServiceBroker::GetAppComponents();
   const auto appPlayer = components.GetComponent<CApplicationPlayer>();
   if (appPlayer->IsRenderingVideoLayer())
@@ -233,6 +257,10 @@ bool CGUIWindowFullScreen::OnMessage(CGUIMessage& message)
       CServiceBroker::GetSettingsComponent()->GetSettings()->Save();
 
       CServiceBroker::GetWinSystem()->GetGfxContext().SetFullScreenVideo(false);
+      SetProperty("externalvideo.override", false);
+      SetProperty("externalvideo.backgroundalpha", CVariant());
+      SetProperty("externalvideo.probe", CVariant());
+      SetProperty("externalvideo.probestatus", CVariant());
 
       return true;
     }
@@ -363,7 +391,9 @@ void CGUIWindowFullScreen::Process(unsigned int currentTime, CDirtyRegionList &d
 {
   const auto& components = CServiceBroker::GetAppComponents();
   const auto appPlayer = components.GetComponent<CApplicationPlayer>();
-  if (appPlayer->IsRenderingGuiLayer())
+  if (appPlayer->IsRenderingGuiLayer() ||
+      (GetProperty("externalvideo.override").asBoolean() &&
+       !GetProperty("externalvideo.probe").asString().empty()))
     MarkDirtyRegion();
 
   m_controlStats->Reset();

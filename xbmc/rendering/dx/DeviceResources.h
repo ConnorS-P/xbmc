@@ -17,6 +17,9 @@
 
 #include <concrt.h>
 #include <dxgi1_5.h>
+#ifdef TARGET_WINDOWS_DESKTOP
+#include <dcomp.h>
+#endif
 #include <wrl.h>
 #include <wrl/client.h>
 
@@ -46,6 +49,9 @@ namespace DX
     void HandleDeviceLost(bool removed);
     bool Begin();
     void Present();
+#ifdef TARGET_WINDOWS_DESKTOP
+    std::string DrawExternalVideoProbe(const std::string& mode, const CRect& scissors);
+#endif
 
     // The size of the render target, in pixels.
     winrt::Windows::Foundation::Size GetOutputSize() const { return m_outputSize; }
@@ -139,7 +145,7 @@ namespace DX
       bool Acquire(ID3D11Texture2D* pTexture);
     };
 
-    HRESULT CreateSwapChain(DXGI_SWAP_CHAIN_DESC1 &desc, DXGI_SWAP_CHAIN_FULLSCREEN_DESC &fsDesc, IDXGISwapChain1 **ppSwapChain) const;
+    HRESULT CreateSwapChain(DXGI_SWAP_CHAIN_DESC1 &desc, DXGI_SWAP_CHAIN_FULLSCREEN_DESC &fsDesc, IDXGISwapChain1 **ppSwapChain);
     void DestroySwapChain();
     void CreateDeviceIndependentResources();
     void CreateDeviceResources();
@@ -154,6 +160,11 @@ namespace DX
     void CheckDXVA2SharedDecoderSurfaces();
 
     HWND m_window{ nullptr };
+    bool m_useComposition{false};
+#ifdef TARGET_WINDOWS_DESKTOP
+    Microsoft::WRL::ComPtr<IDCompositionDevice> m_compositionDevice;
+    Microsoft::WRL::ComPtr<IDCompositionTarget> m_compositionTarget;
+#endif
 #if defined(TARGET_WINDOWS_STORE)
     winrt::Windows::UI::Core::CoreWindow m_coreWindow = nullptr;
 #endif
